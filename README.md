@@ -1,5 +1,7 @@
 # ASCII 人脸 · 最小 MVP
 
+**在线体验**：<https://ascii-face-mvp.vercel.app>
+
 > 打开摄像头，不显示真实画面和背景，只用字符实时“画”出你的脸。
 
 ## 想法
