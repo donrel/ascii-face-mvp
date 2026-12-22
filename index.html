@@ -1,0 +1,832 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ASCII 人脸 · MVP</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #000000;
+    --fg: #f2f2f2;
+    --accent: #ffffff;
+    --line: rgba(255, 255, 255, 0.2);
+    --panel: rgba(8, 8, 8, 0.88);
+    --muted: rgba(255, 255, 255, 0.42);
+    --btn: rgba(255, 255, 255, 0.08);
+    --btn-hover: rgba(255, 255, 255, 0.16);
+    --danger: #ff9d9d;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; overflow: hidden; }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    -webkit-font-smoothing: antialiased;
+  }
+  #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #cam { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+
+  #hint {
+    position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 5;
+    padding: 10px 18px; max-width: min(82vw, 480px);
+    font-size: 13px; line-height: 1.7; letter-spacing: 0.04em;
+    color: var(--fg); text-align: center; white-space: pre-line;
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 8px; backdrop-filter: blur(8px); pointer-events: none;
+  }
+  #hint[hidden] { display: none; }
+  #hint.error { color: var(--danger); border-color: rgba(255, 157, 157, 0.4); }
+
+  /* ---------- 控件（颜色全部跟随主题） ---------- */
+  button, select, input { font: inherit; color: inherit; }
+  button:focus-visible, select:focus-visible, input:focus-visible {
+    outline: 1px solid var(--accent); outline-offset: 2px;
+  }
+  #toggle-ui {
+    position: fixed; top: 12px; right: 12px; z-index: 20;
+    padding: 6px 14px; font-size: 11px; letter-spacing: 0.12em; cursor: pointer;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 999px;
+    color: var(--fg); backdrop-filter: blur(8px); opacity: 0.75;
+    transition: opacity 0.15s ease, border-color 0.15s ease;
+  }
+  #toggle-ui:hover { opacity: 1; border-color: var(--accent); }
+
+  #panel {
+    position: fixed; top: 48px; right: 12px; z-index: 20;
+    width: min(268px, calc(100vw - 24px)); padding: 14px;
+    display: grid; gap: 12px; font-size: 12px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    backdrop-filter: blur(10px);
+  }
+  #panel[hidden] { display: none; }
+  #panel .panel-title {
+    font-size: 10px; letter-spacing: 0.24em; color: var(--muted);
+    padding-bottom: 8px; border-bottom: 1px solid var(--line);
+  }
+  #panel .row { display: grid; gap: 5px; }
+  #panel label { display: flex; justify-content: space-between; letter-spacing: 0.03em; opacity: 0.86; }
+  #panel output { color: var(--muted); opacity: 1; font-variant-numeric: tabular-nums; }
+  #panel input[type="range"] { width: 100%; margin: 0; accent-color: var(--accent); }
+  #panel select {
+    width: 100%; padding: 5px 8px; border-radius: 7px;
+    background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line); color: var(--fg);
+  }
+  #panel .actions { display: flex; gap: 8px; }
+  #panel .actions button {
+    flex: 1; padding: 7px 8px; cursor: pointer; border-radius: 7px;
+    letter-spacing: 0.04em;
+    background: var(--btn); border: 1px solid var(--line); color: var(--fg);
+    transition: background 0.15s ease, border-color 0.15s ease;
+  }
+  #panel .actions button:hover { background: var(--btn-hover); border-color: var(--accent); }
+  #panel .keys { margin: 0; font-size: 10px; line-height: 1.8; color: var(--muted); letter-spacing: 0.02em; }
+
+  #keys-hint {
+    position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 10;
+    font-size: 10px; letter-spacing: 0.14em; color: var(--muted);
+    pointer-events: none; white-space: nowrap;
+  }
+  #toast {
+    position: fixed; left: 50%; bottom: 38px; transform: translateX(-50%); z-index: 30;
+    padding: 5px 14px; font-size: 11px; letter-spacing: 0.04em; white-space: nowrap;
+    color: var(--fg); background: var(--panel); border: 1px solid var(--line);
+    border-radius: 999px; backdrop-filter: blur(8px);
+  }
+  #toast[hidden] { display: none; }
+
+  /* H 键：隐藏全部界面，只留字符人脸 */
+  body.clean #toggle-ui,
+  body.clean #panel,
+  body.clean #keys-hint,
+  body.clean #toast { display: none !important; }
+
+  @media (max-width: 600px) {
+    #keys-hint { display: none; }
+  }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<video id="cam" autoplay playsinline muted></video>
+<div id="hint" role="status">正在加载模型并请求摄像头权限…</div>
+
+<button id="toggle-ui" type="button" aria-expanded="false" aria-controls="panel">设置</button>
+<aside id="panel" hidden>
+  <div class="panel-title">显示设置</div>
+  <div class="row">
+    <label for="theme">主题</label>
+    <select id="theme">
+      <option value="mono">黑白</option>
+      <option value="matrix">Matrix 绿</option>
+      <option value="amber">琥珀</option>
+      <option value="cyan">冰蓝</option>
+    </select>
+  </div>
+  <div class="row">
+    <label for="cols">字符密度 <output id="cols-out">84</output></label>
+    <input id="cols" type="range" min="48" max="120" step="4" value="84">
+  </div>
+  <div class="row">
+    <label for="contrast">特征对比 <output id="contrast-out">1.10</output></label>
+    <input id="contrast" type="range" min="0" max="2" step="0.05" value="1.1">
+  </div>
+  <div class="row">
+    <label for="depth" title="越大越立体，0 = 关闭">3D 立体 <output id="depth-out">0.30</output></label>
+    <input id="depth" type="range" min="0" max="0.65" step="0.05" value="0.3">
+  </div>
+  <div class="row">
+    <label for="gamma" title="γ 越小整体越亮，越大越暗">亮度 γ <output id="gamma-out">0.90</output></label>
+    <input id="gamma" type="range" min="0.6" max="1.3" step="0.05" value="0.9">
+  </div>
+  <div class="actions">
+    <button id="snapshot" type="button" title="快捷键 S">保存 PNG</button>
+    <button id="pause" type="button" title="快捷键 空格">暂停</button>
+  </div>
+  <p class="keys">H 隐藏界面 · S 保存 PNG · 空格 暂停 · T 切换主题</p>
+</aside>
+<div id="keys-hint">H 隐藏界面 · S 保存 PNG · 空格 暂停 · T 切换主题</div>
+<div id="toast" hidden></div>
+
+<script type="module">
+import { FaceLandmarker, FilesetResolver } from "./vendor/tasks-vision/vision_bundle.mjs";
+
+/* ---------- 可调参数（默认值，可在右上角“设置”中实时调整） ---------- */
+const TARGET_FPS = 15;         // 实时预览帧率上限
+// 71 级字符梯度，由暗到亮（越亮字符越密）
+const CHARS = " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$";
+const FONT_FAMILY = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+const LOCAL_RADIUS = 3;        // 局部对比邻域半径（单位：字符格）
+const SHADES = 10;             // 颜色/透明度分档数
+const LUM_SMOOTH = 0.55;       // 逐格亮度时域平滑：越大越跟手，越小越稳
+const DEPTH_SMOOTH = 0.35;     // 3D 深度光照的时域平滑
+const RANGE_SMOOTH = 0.25;     // 全局对比度区间的时域平滑
+const MOTION_THRESHOLD = 0.0025; // 32×24 小图平均亮度差低于此值视为静止
+
+const DEFAULTS = { theme: "mono", cols: 84, contrast: 1.1, depth: 0.3, gamma: 0.9 };
+const RANGE = {
+  cols: [48, 120],
+  contrast: [0, 2],
+  depth: [0, 0.65],
+  gamma: [0.6, 1.3],
+};
+// 每套主题同时定义：字符颜色梯度 + 界面（提示 / 面板 / 按钮 / 滑杆）配色
+const THEMES = {
+  mono: {
+    label: "黑白", bg: "#000000", dim: [64, 64, 64], bright: [255, 255, 255], alphaDim: 0.28,
+    fg: "#f2f2f2", accent: "#ffffff", line: "rgba(255, 255, 255, 0.2)",
+    panel: "rgba(8, 8, 8, 0.88)", muted: "rgba(255, 255, 255, 0.42)",
+    btn: "rgba(255, 255, 255, 0.08)", btnHover: "rgba(255, 255, 255, 0.16)",
+  },
+  matrix: {
+    label: "Matrix 绿", bg: "#050806", dim: [16, 46, 30], bright: [240, 255, 246], alphaDim: 0.3,
+    fg: "#b8ffd0", accent: "#8dffb8", line: "rgba(159, 247, 192, 0.22)",
+    panel: "rgba(5, 10, 8, 0.88)", muted: "rgba(184, 255, 208, 0.42)",
+    btn: "rgba(141, 255, 184, 0.08)", btnHover: "rgba(141, 255, 184, 0.16)",
+  },
+  amber: {
+    label: "琥珀", bg: "#0a0603", dim: [72, 36, 8], bright: [255, 214, 140], alphaDim: 0.3,
+    fg: "#ffe2b8", accent: "#ffcd7a", line: "rgba(255, 205, 122, 0.24)",
+    panel: "rgba(10, 6, 3, 0.88)", muted: "rgba(255, 226, 184, 0.42)",
+    btn: "rgba(255, 205, 122, 0.08)", btnHover: "rgba(255, 205, 122, 0.17)",
+  },
+  cyan: {
+    label: "冰蓝", bg: "#03090c", dim: [12, 46, 56], bright: [212, 250, 255], alphaDim: 0.3,
+    fg: "#c9f4ff", accent: "#8fe8ff", line: "rgba(143, 232, 255, 0.24)",
+    panel: "rgba(3, 8, 11, 0.88)", muted: "rgba(201, 244, 255, 0.42)",
+    btn: "rgba(143, 232, 255, 0.08)", btnHover: "rgba(143, 232, 255, 0.17)",
+  },
+};
+const THEME_ORDER = Object.keys(THEMES);
+const STORAGE_KEY = "ascii-face-mvp-settings-v2";
+const MOTION_W = 32, MOTION_H = 24;
+
+// MediaPipe 人脸外轮廓（Face Oval）关键点序号，按轮廓顺序排列
+const FACE_OVAL = [
+  10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288,
+  397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136,
+  172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109,
+];
+
+/* ---------- DOM ---------- */
+const canvas = document.getElementById("stage");
+const ctx = canvas.getContext("2d");
+const video = document.getElementById("cam");
+const hint = document.getElementById("hint");
+const toggleBtn = document.getElementById("toggle-ui");
+const panel = document.getElementById("panel");
+const ui = {
+  theme: document.getElementById("theme"),
+  cols: document.getElementById("cols"),
+  colsOut: document.getElementById("cols-out"),
+  contrast: document.getElementById("contrast"),
+  contrastOut: document.getElementById("contrast-out"),
+  depth: document.getElementById("depth"),
+  depthOut: document.getElementById("depth-out"),
+  gamma: document.getElementById("gamma"),
+  gammaOut: document.getElementById("gamma-out"),
+  snapshot: document.getElementById("snapshot"),
+  pause: document.getElementById("pause"),
+  toast: document.getElementById("toast"),
+};
+
+/* ---------- 离屏画布 ---------- */
+const work = document.createElement("canvas"); // 缩小的采样网格
+const wctx = work.getContext("2d", { willReadFrequently: true });
+const mask = document.createElement("canvas"); // 人脸轮廓遮罩（与采样网格同尺寸）
+const mctx = mask.getContext("2d", { willReadFrequently: true });
+const motionCanvas = document.createElement("canvas"); // 32×24 运动检测小图
+motionCanvas.width = MOTION_W;
+motionCanvas.height = MOTION_H;
+const motionCtx = motionCanvas.getContext("2d", { willReadFrequently: true });
+
+// 实测当前等宽字体一个字符的 宽/字号，用于保持脸型比例
+ctx.font = `100px ${FONT_FAMILY}`;
+const CHAR_ASPECT = ctx.measureText("M").width / 100;
+
+/* ---------- 设置（localStorage 持久化） ---------- */
+function loadSettings() {
+  const out = { ...DEFAULTS };
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+    if (saved && typeof saved === "object") {
+      if (THEMES[saved.theme]) out.theme = saved.theme;
+      for (const key of Object.keys(RANGE)) {
+        const v = Number(saved[key]);
+        if (Number.isFinite(v)) {
+          out[key] = Math.min(RANGE[key][1], Math.max(RANGE[key][0], v));
+        }
+      }
+      out.cols = Math.round(out.cols / 4) * 4;
+    }
+  } catch (err) {
+    // localStorage 不可用或内容损坏时使用默认值
+  }
+  return out;
+}
+const settings = loadSettings();
+
+function saveSettings() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(settings)); } catch (err) { /* 忽略 */ }
+}
+
+let shadeStyles = [];
+let currentBg = "#000000";
+function applyTheme(name) {
+  const theme = THEMES[name] || THEMES.mono;
+  currentBg = theme.bg;
+  const root = document.documentElement.style;
+  root.setProperty("--bg", theme.bg);
+  root.setProperty("--fg", theme.fg);
+  root.setProperty("--accent", theme.accent);
+  root.setProperty("--line", theme.line);
+  root.setProperty("--panel", theme.panel);
+  root.setProperty("--muted", theme.muted);
+  root.setProperty("--btn", theme.btn);
+  root.setProperty("--btn-hover", theme.btnHover);
+  shadeStyles = Array.from({ length: SHADES }, (_, s) => {
+    const t = s / (SHADES - 1);
+    const rgb = theme.dim.map((c, i) => Math.round(c + (theme.bright[i] - c) * t));
+    const a = (theme.alphaDim + (1 - theme.alphaDim) * t).toFixed(2);
+    return `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a})`;
+  });
+}
+applyTheme(settings.theme);
+
+/* ---------- 运行状态 ---------- */
+let landmarker = null;
+let stream = null;
+let viewW = 0, viewH = 0, dpr = 1;
+let smoothAspect = 0;   // 人脸框 高/宽 的平滑值，用于稳定行数与字号
+let lastDraw = 0;
+let lastStamp = 0;
+let stopped = false;
+let paused = false;
+let forceProcess = true; // 设置变化 / 窗口尺寸变化后强制重算一帧
+let faceVisible = false;
+let prevMotion = null;
+let prevLum = null, prevInside = null;   // 逐格亮度 EMA
+let prevDepth = null, depthValid = null; // 逐格 3D 深度 EMA
+let smoothLo = null, smoothHi = null;    // 对比度分位区间 EMA
+let toastTimer = 0;
+
+function resetTemporal() {
+  prevLum = null;
+  prevInside = null;
+  prevDepth = null;
+  depthValid = null;
+  smoothLo = null;
+  smoothHi = null;
+}
+
+/* ---------- 状态提示 / Toast ---------- */
+function showHint(text, isError = false) {
+  hint.textContent = text;
+  hint.classList.toggle("error", isError);
+  hint.hidden = false;
+}
+function hideHint() {
+  hint.hidden = true;
+}
+function toast(text) {
+  ui.toast.textContent = text;
+  ui.toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { ui.toast.hidden = true; }, 1600);
+}
+
+/* ---------- 界面事件 ---------- */
+function syncControls() {
+  ui.theme.value = settings.theme;
+  ui.cols.value = String(settings.cols);
+  ui.colsOut.textContent = String(settings.cols);
+  ui.contrast.value = String(settings.contrast);
+  ui.contrastOut.textContent = settings.contrast.toFixed(2);
+  ui.depth.value = String(settings.depth);
+  ui.depthOut.textContent = settings.depth.toFixed(2);
+  ui.gamma.value = String(settings.gamma);
+  ui.gammaOut.textContent = settings.gamma.toFixed(2);
+  ui.pause.textContent = paused ? "继续" : "暂停";
+}
+
+function setTheme(name) {
+  if (!THEMES[name]) return;
+  settings.theme = name;
+  applyTheme(name);
+  ui.theme.value = name;
+  saveSettings();
+  forceProcess = true;
+}
+
+function setPaused(next) {
+  paused = next;
+  ui.pause.textContent = paused ? "继续" : "暂停";
+  if (!paused) forceProcess = true;
+  toast(paused ? "已暂停" : "继续预览");
+}
+
+function saveSnapshot() {
+  const out = document.createElement("canvas");
+  out.width = canvas.width;
+  out.height = canvas.height;
+  const octx = out.getContext("2d");
+  octx.fillStyle = currentBg;
+  octx.fillRect(0, 0, out.width, out.height);
+  octx.drawImage(canvas, 0, 0);
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  const name = `ascii-face-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.png`;
+  out.toBlob((blob) => {
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }, "image/png");
+  toast("已保存 PNG：" + name);
+}
+
+function bindRange(input, output, key, digits) {
+  input.addEventListener("input", () => {
+    const value = Number(input.value);
+    settings[key] = value;
+    output.textContent = digits > 0 ? value.toFixed(digits) : String(value);
+    if (key === "cols") resetTemporal();
+    saveSettings();
+    forceProcess = true;
+  });
+}
+
+toggleBtn.addEventListener("click", (e) => {
+  panel.hidden = !panel.hidden;
+  toggleBtn.setAttribute("aria-expanded", String(!panel.hidden));
+  toggleBtn.textContent = panel.hidden ? "设置" : "收起";
+  e.currentTarget.blur();
+});
+
+ui.theme.addEventListener("change", () => {
+  setTheme(ui.theme.value);
+  ui.theme.blur();
+});
+bindRange(ui.cols, ui.colsOut, "cols", 0);
+bindRange(ui.contrast, ui.contrastOut, "contrast", 2);
+bindRange(ui.depth, ui.depthOut, "depth", 2);
+bindRange(ui.gamma, ui.gammaOut, "gamma", 2);
+ui.snapshot.addEventListener("click", (e) => { saveSnapshot(); e.currentTarget.blur(); });
+ui.pause.addEventListener("click", (e) => { setPaused(!paused); e.currentTarget.blur(); });
+
+window.addEventListener("keydown", (e) => {
+  const tag = e.target?.tagName;
+  if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.code === "KeyH") {
+    document.body.classList.toggle("clean");
+  } else if (e.code === "KeyS") {
+    e.preventDefault();
+    saveSnapshot();
+  } else if (e.code === "Space") {
+    e.preventDefault();
+    setPaused(!paused);
+  } else if (e.code === "KeyT") {
+    const i = THEME_ORDER.indexOf(settings.theme);
+    const next = THEME_ORDER[(i + 1) % THEME_ORDER.length];
+    setTheme(next);
+    toast("主题：" + THEMES[next].label);
+  }
+});
+
+/* ---------- 画布尺寸 ---------- */
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  viewW = window.innerWidth;
+  viewH = window.innerHeight;
+  canvas.width = Math.round(viewW * dpr);
+  canvas.height = Math.round(viewH * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  forceProcess = true;
+}
+window.addEventListener("resize", resize);
+
+/* ---------- 模型与摄像头 ---------- */
+async function createLandmarker() {
+  const fileset = await FilesetResolver.forVisionTasks("./vendor/tasks-vision/wasm");
+  const options = (delegate) => ({
+    baseOptions: { modelAssetPath: "./models/face_landmarker.task", delegate },
+    runningMode: "VIDEO",
+    numFaces: 1,
+    minFaceDetectionConfidence: 0.5,
+    minFacePresenceConfidence: 0.5,
+    minTrackingConfidence: 0.5,
+  });
+  try {
+    return await FaceLandmarker.createFromOptions(fileset, options("GPU"));
+  } catch (err) {
+    console.warn("GPU delegate 不可用，回退 CPU：", err);
+    return FaceLandmarker.createFromOptions(fileset, options("CPU"));
+  }
+}
+
+async function openCamera() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    throw new Error("当前环境不支持摄像头：请用 Chrome/Edge 通过 http://localhost 打开");
+  }
+  stream = await navigator.mediaDevices.getUserMedia({
+    audio: false,
+    video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
+  });
+  video.srcObject = stream;
+  await video.play();
+  if (!video.videoWidth) {
+    await new Promise((resolve) => video.addEventListener("loadedmetadata", resolve, { once: true }));
+  }
+}
+
+function stopCamera() {
+  if (!stream) return;
+  stream.getTracks().forEach((track) => track.stop());
+  stream = null;
+}
+
+function cameraErrorText(err) {
+  switch (err?.name) {
+    case "NotAllowedError":
+    case "PermissionDeniedError":
+      return "摄像头权限被拒绝。\n请在浏览器地址栏允许摄像头后刷新页面。";
+    case "NotFoundError":
+    case "DevicesNotFoundError":
+      return "没有找到摄像头设备。";
+    case "NotReadableError":
+      return "摄像头被其他应用占用，请关闭后重试。";
+    default:
+      return "无法打开摄像头：" + (err?.message || err);
+  }
+}
+
+/* ---------- 运动检测 ---------- */
+// 把当前帧缩成 32×24 亮度小图，返回 { cur, diff }；diff 为与上次“已处理帧”的平均亮度差
+function sampleMotion() {
+  motionCtx.drawImage(video, 0, 0, MOTION_W, MOTION_H);
+  const data = motionCtx.getImageData(0, 0, MOTION_W, MOTION_H).data;
+  const cur = new Float32Array(MOTION_W * MOTION_H);
+  for (let i = 0, p = 0; p < cur.length; i += 4, p++) {
+    cur[p] = (data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114) / 255;
+  }
+  let diff = 0;
+  if (prevMotion) {
+    for (let p = 0; p < cur.length; p++) diff += Math.abs(cur[p] - prevMotion[p]);
+    diff /= cur.length;
+  }
+  return { cur, diff };
+}
+
+/* ---------- 人脸框与字符渲染 ---------- */
+function faceBox(marks) {
+  let x0 = 1, y0 = 1, x1 = 0, y1 = 0;
+  for (const idx of FACE_OVAL) {
+    const p = marks[idx];
+    if (!p) continue;
+    if (p.x < x0) x0 = p.x;
+    if (p.x > x1) x1 = p.x;
+    if (p.y < y0) y0 = p.y;
+    if (p.y > y1) y1 = p.y;
+  }
+  if (x1 - x0 < 0.02 || y1 - y0 < 0.02) return null;
+  const padX = (x1 - x0) * 0.05;
+  const padY = (y1 - y0) * 0.05;
+  return { x0: x0 - padX, y0: y0 - padY, x1: x1 + padX, y1: y1 + padY };
+}
+
+function drawFace(marks, b, pixelAspect) {
+  const cols = settings.cols;
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  const sx = b.x0 * vw;
+  const sy = b.y0 * vh;
+  const sw = (b.x1 - b.x0) * vw;
+  const sh = (b.y1 - b.y0) * vh;
+  if (sw < 8 || sh < 8) return;
+
+  const rows = Math.min(110, Math.max(16, Math.round(cols * CHAR_ASPECT * pixelAspect)));
+  const n = cols * rows;
+
+  if (work.width !== cols || work.height !== rows) {
+    work.width = cols;
+    work.height = rows;
+    mask.width = cols;
+    mask.height = rows;
+  }
+
+  // 1) 采样：把脸框内的画面水平翻转（自拍镜像）并缩到 cols × rows 网格
+  wctx.save();
+  wctx.imageSmoothingQuality = "high";
+  wctx.translate(cols, 0);
+  wctx.scale(-1, 1);
+  wctx.drawImage(video, sx, sy, sw, sh, 0, 0, cols, rows);
+  wctx.restore();
+  const pixels = wctx.getImageData(0, 0, cols, rows).data;
+
+  // 2) 在同一网格上填充人脸外轮廓作为遮罩（x 坐标同步镜像）
+  mctx.clearRect(0, 0, cols, rows);
+  mctx.fillStyle = "#fff";
+  mctx.beginPath();
+  for (let i = 0; i < FACE_OVAL.length; i++) {
+    const p = marks[FACE_OVAL[i]];
+    const gx = ((b.x1 - p.x) / (b.x1 - b.x0)) * cols;
+    const gy = ((p.y - b.y0) / (b.y1 - b.y0)) * rows;
+    if (i === 0) mctx.moveTo(gx, gy);
+    else mctx.lineTo(gx, gy);
+  }
+  mctx.closePath();
+  mctx.fill();
+  const alpha = mctx.getImageData(0, 0, cols, rows).data;
+
+  // 3) 只处理轮廓内的格子：取亮度，轮廓外一律丢弃
+  ctx.clearRect(0, 0, viewW, viewH); // 不画视频、不画轮廓外背景
+  const inside = new Uint8Array(n);
+  const rawLum = new Float32Array(n);
+  let insideCount = 0;
+  for (let i = 0; i < n; i++) {
+    if (alpha[i * 4 + 3] < 128) continue;
+    const j = i * 4;
+    rawLum[i] = (pixels[j] * 0.299 + pixels[j + 1] * 0.587 + pixels[j + 2] * 0.114) / 255;
+    inside[i] = 1;
+    insideCount++;
+  }
+  if (!insideCount) return;
+
+  // 4) 逐格亮度做时域平滑（EMA），抑制字符在相邻亮度级之间来回闪烁
+  if (!prevLum || prevLum.length !== n) {
+    prevLum = new Float32Array(n);
+    prevInside = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      if (!inside[i]) continue;
+      prevLum[i] = rawLum[i];
+      prevInside[i] = 1;
+    }
+  } else {
+    for (let i = 0; i < n; i++) {
+      if (!inside[i]) { prevInside[i] = 0; continue; }
+      if (!prevInside[i]) { prevLum[i] = rawLum[i]; prevInside[i] = 1; }
+      else prevLum[i] += (rawLum[i] - prevLum[i]) * LUM_SMOOTH;
+    }
+  }
+
+  // 5) 全局对比度拉伸（4%～96% 分位，区间也做 EMA），暗光/逆光下也能拉开明暗
+  const values = [];
+  for (let i = 0; i < n; i++) if (inside[i]) values.push(prevLum[i]);
+  values.sort((a, b) => a - b);
+  const rawLo = values[Math.floor(values.length * 0.04)];
+  const rawHi = values[Math.floor(values.length * 0.96)];
+  if (smoothLo === null) { smoothLo = rawLo; smoothHi = rawHi; }
+  else {
+    smoothLo += (rawLo - smoothLo) * RANGE_SMOOTH;
+    smoothHi += (rawHi - smoothHi) * RANGE_SMOOTH;
+  }
+  const lo = smoothLo;
+  const range = Math.max(smoothHi - lo, 0.12);
+
+  // 6) 3D 深度光照：把 468 个关键点的 z 铺到网格上，靠近镜头的部位更亮、边缘更暗
+  let depthGrid = null;
+  if (settings.depth > 0) {
+    const zs = [];
+    for (let k = 0; k < 468; k++) if (marks[k]) zs.push(marks[k].z);
+    zs.sort((a, b) => a - b);
+    const zMin = zs[Math.floor(zs.length * 0.02)];
+    const zMax = zs[Math.floor(zs.length * 0.98)];
+    const zRange = Math.max(zMax - zMin, 1e-5);
+
+    const dSum = new Float32Array(n);
+    const dCnt = new Uint16Array(n);
+    for (let k = 0; k < 468; k++) {
+      const p = marks[k];
+      if (!p) continue;
+      const cc = Math.floor(((b.x1 - p.x) / (b.x1 - b.x0)) * cols);
+      const rr = Math.floor(((p.y - b.y0) / (b.y1 - b.y0)) * rows);
+      if (cc < 0 || cc >= cols || rr < 0 || rr >= rows) continue;
+      const idx = rr * cols + cc;
+      const zc = Math.min(zMax, Math.max(zMin, p.z));
+      dSum[idx] += 1 - 2 * ((zc - zMin) / zRange); // +1 最近，-1 最远
+      dCnt[idx]++;
+    }
+
+    if (!prevDepth || prevDepth.length !== n) {
+      prevDepth = new Float32Array(n);
+      depthValid = new Uint8Array(n);
+    }
+    const RD = 2;
+    for (let r = 0; r < rows; r++) {
+      const rr0 = Math.max(0, r - RD);
+      const rr1 = Math.min(rows - 1, r + RD);
+      for (let c = 0; c < cols; c++) {
+        const i = r * cols + c;
+        if (!inside[i]) continue;
+        let sum = 0, cnt = 0;
+        const cc0 = Math.max(0, c - RD);
+        const cc1 = Math.min(cols - 1, c + RD);
+        for (let rr = rr0; rr <= rr1; rr++) {
+          for (let cc = cc0; cc <= cc1; cc++) {
+            const ii = rr * cols + cc;
+            if (dCnt[ii] === 0) continue;
+            sum += dSum[ii];
+            cnt += dCnt[ii];
+          }
+        }
+        if (!cnt) continue; // 没有关键点覆盖：保持 0（中性）或上一次的值
+        const raw = sum / cnt;
+        if (depthValid[i]) prevDepth[i] += (raw - prevDepth[i]) * DEPTH_SMOOTH;
+        else { prevDepth[i] = raw; depthValid[i] = 1; }
+      }
+    }
+    depthGrid = prevDepth;
+  }
+
+  // 7) 字体与输出布局
+  const F = Math.min((viewW * 0.72) / (cols * CHAR_ASPECT), (viewH * 0.8) / rows);
+  ctx.font = `${F}px ${FONT_FAMILY}`;
+  ctx.textBaseline = "middle";
+
+  const charW = ctx.measureText("M").width;
+  const originX = (viewW - cols * charW) / 2;
+  const originY = (viewH - rows * F) / 2;
+  const levels = CHARS.length - 1;
+  const R = LOCAL_RADIUS;
+  const contrast = settings.contrast;
+  const gamma = settings.gamma;
+  const depthStrength = settings.depth;
+  const cellChar = new Int16Array(n).fill(-1); // 每格字符下标；-1 = 不画
+  const cellShade = new Uint8Array(n);         // 每格明暗档位 0..SHADES-1
+
+  // 8) 每格：亮度 + 局部对比 + 3D 深度 → 字符密度档 + 颜色/透明度档
+  for (let r = 0; r < rows; r++) {
+    const r0 = Math.max(0, r - R);
+    const r1 = Math.min(rows - 1, r + R);
+    for (let c = 0; c < cols; c++) {
+      const i = r * cols + c;
+      if (!inside[i]) continue;
+
+      // 以周围格子平均亮度为基准，强化眉眼、鼻影、唇线等明暗边界
+      let sum = 0;
+      let count = 0;
+      const c0 = Math.max(0, c - R);
+      const c1 = Math.min(cols - 1, c + R);
+      for (let rr = r0; rr <= r1; rr++) {
+        for (let cc = c0; cc <= c1; cc++) {
+          const ii = rr * cols + cc;
+          if (!inside[ii]) continue;
+          sum += prevLum[ii];
+          count++;
+        }
+      }
+      const mean = sum / count;
+      let v = (prevLum[i] + contrast * (prevLum[i] - mean) - lo) / range;
+      if (depthGrid) v += depthStrength * depthGrid[i];
+      v = Math.pow(Math.min(1, Math.max(0, v)), gamma);
+
+      const level = Math.min(levels, Math.floor(v * levels + 0.5));
+      if (level === 0) continue; // 最暗档是空格，不画
+      cellChar[i] = level;
+      cellShade[i] = Math.min(SHADES - 1, Math.floor(v * SHADES));
+    }
+  }
+
+  // 9) 按明暗档位分档绘制：暗部字符又疏又暗，亮部字符又密又亮（近白）
+  for (let s = 0; s < SHADES; s++) {
+    ctx.fillStyle = shadeStyles[s];
+    for (let r = 0; r < rows; r++) {
+      const y = originY + (r + 0.5) * F;
+      for (let c = 0; c < cols; c++) {
+        const i = r * cols + c;
+        if (cellChar[i] < 0 || cellShade[i] !== s) continue;
+        ctx.fillText(CHARS[cellChar[i]], originX + c * charW, y);
+      }
+    }
+  }
+}
+
+/* ---------- 主循环 ---------- */
+function loop(ts) {
+  if (stopped) return;
+  requestAnimationFrame(loop);
+  if (paused || !landmarker || video.readyState < 2) return;
+  if (ts - lastDraw < 1000 / TARGET_FPS) return;
+  lastDraw = ts;
+
+  // 画面几乎静止且上一帧有人脸：直接沿用上一帧，省掉检测/重绘，也彻底不闪烁
+  const motion = sampleMotion();
+  if (!forceProcess && faceVisible && motion.diff < MOTION_THRESHOLD) return;
+  prevMotion = motion.cur;
+  forceProcess = false;
+
+  const stamp = Math.max(Math.round(ts), lastStamp + 1);
+  lastStamp = stamp;
+
+  let result;
+  try {
+    result = landmarker.detectForVideo(video, stamp);
+  } catch (err) {
+    console.error(err);
+    stopped = true;
+    ctx.clearRect(0, 0, viewW, viewH);
+    showHint("人脸识别出错：" + (err?.message || err), true);
+    return;
+  }
+
+  const marks = result?.faceLandmarks?.[0];
+  const b = marks && marks.length >= 468 ? faceBox(marks) : null;
+  if (!b) {
+    faceVisible = false;
+    smoothAspect = 0;
+    resetTemporal();
+    ctx.clearRect(0, 0, viewW, viewH);
+    showHint("未检测到人脸，请正对摄像头");
+    return;
+  }
+
+  const aspect = ((b.y1 - b.y0) * video.videoHeight) / ((b.x1 - b.x0) * video.videoWidth);
+  smoothAspect = smoothAspect > 0 ? smoothAspect + (aspect - smoothAspect) * 0.3 : aspect;
+
+  faceVisible = true;
+  hideHint();
+  drawFace(marks, b, smoothAspect);
+}
+
+/* ---------- 启动 ---------- */
+async function start() {
+  resize();
+  syncControls();
+  showHint("正在加载模型并请求摄像头权限…");
+
+  // 摄像头和模型并行准备：授权弹窗可以第一时间出现
+  const cameraTask = openCamera().then(() => null, (err) => err);
+
+  try {
+    landmarker = await createLandmarker();
+  } catch (err) {
+    console.error(err);
+    showHint(
+      "人脸模型加载失败：" + (err?.message || err) +
+      "\n请确认通过本地服务器访问，且 vendor/ 与 models/ 目录完整。",
+      true
+    );
+    cameraTask.then(() => stopCamera()); // 模型失败时别让摄像头一直开着
+    return;
+  }
+
+  const cameraErr = await cameraTask;
+  if (cameraErr) {
+    console.error(cameraErr);
+    showHint(cameraErrorText(cameraErr), true);
+    return;
+  }
+
+  showHint("未检测到人脸，请正对摄像头");
+  requestAnimationFrame(loop);
+}
+
+start();
+</script>
+</body>
+</html>
