@@ -1,0 +1,19 @@
+README.md
+  s_bb0d3fdba046a3::t_d9e3928cafdf10 3-4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "960eea249c3ad88cad7c9ae76787aa5db551f763",
+  "prompts": {},
+  "sessions": {
+    "s_bb0d3fdba046a3": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d62f0c5ccffeba5hm6gdikgXXj",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "tangtianbo <xoqqpp@gmail.com>"
+    }
+  }
+}
