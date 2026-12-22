@@ -1,0 +1,35 @@
+vercel.json
+  s_bb0d3fdba046a3::t_71146916ad6aa7 1-22
+README.md
+  s_bb0d3fdba046a3::t_367e16a9fb2bc0 41,43-45,51,145
+  s_bb0d3fdba046a3::t_4e77eac1c9a09e 128-134
+  s_bb0d3fdba046a3::t_03c5388a08a6fb 181
+  s_bb0d3fdba046a3::t_43ede57c5aaf58 163,167
+index.html
+  s_bb0d3fdba046a3::t_80a7cbcbcde889 21,27-30,32,48,53-55,57,63-64,66-68,80,82,85,87-89,93-95,98-118,120,125,132,137-151
+  s_bb0d3fdba046a3::t_7434fcb9d60a3e 255,456-465,964
+  s_bb0d3fdba046a3::t_57bf86f71def39 645-650,652
+  s_bb0d3fdba046a3::t_890de408d676c9 400,884-886,888,912-916,921,924-937,943-944,948-950,952-957,960-963,965-968
+  s_bb0d3fdba046a3::t_7362abc58c5f01 438,449-455,466-475
+  s_bb0d3fdba046a3::t_77a8956f5fe59d 362-363,390-399
+  s_bb0d3fdba046a3::t_02f6ef32b4432f 508-520,552-553,578,795-799
+  s_bb0d3fdba046a3::t_f1b3f54e5329e7 196
+  s_bb0d3fdba046a3::t_8f73111ff91db0 160-164
+  s_bb0d3fdba046a3::t_2d2be1af1bfb8d 5,285-288
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4d1553ef703b0763ee2df986de12aa3a27fac2bb",
+  "prompts": {},
+  "sessions": {
+    "s_bb0d3fdba046a3": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d62f0c5ccffeba5hm6gdikgXXj",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "tangtianbo <xoqqpp@gmail.com>"
+    }
+  }
+}
