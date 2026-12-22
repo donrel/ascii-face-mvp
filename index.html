@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ASCII 人脸 · MVP</title>
 <style>
   :root {
@@ -18,14 +18,18 @@
     --danger: #ff9d9d;
   }
   * { box-sizing: border-box; }
-  html, body { height: 100%; margin: 0; overflow: hidden; }
+  html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }
   body {
     background: var(--bg);
     color: var(--fg);
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
   }
-  #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
   #cam { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 
   #hint {
@@ -41,22 +45,27 @@
 
   /* ---------- 控件（颜色全部跟随主题） ---------- */
   button, select, input { font: inherit; color: inherit; }
+  button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
   button:focus-visible, select:focus-visible, input:focus-visible {
     outline: 1px solid var(--accent); outline-offset: 2px;
   }
   #toggle-ui {
-    position: fixed; top: 12px; right: 12px; z-index: 20;
-    padding: 6px 14px; font-size: 11px; letter-spacing: 0.12em; cursor: pointer;
+    position: fixed; top: calc(10px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right)); z-index: 20;
+    display: inline-flex; align-items: center; justify-content: center;
+    min-height: 38px; padding: 0 16px; font-size: 11px; letter-spacing: 0.12em; cursor: pointer;
     background: var(--panel); border: 1px solid var(--line); border-radius: 999px;
-    color: var(--fg); backdrop-filter: blur(8px); opacity: 0.75;
+    color: var(--fg); backdrop-filter: blur(8px); opacity: 0.78;
     transition: opacity 0.15s ease, border-color 0.15s ease;
   }
   #toggle-ui:hover { opacity: 1; border-color: var(--accent); }
 
   #panel {
-    position: fixed; top: 48px; right: 12px; z-index: 20;
-    width: min(268px, calc(100vw - 24px)); padding: 14px;
+    position: fixed; top: calc(56px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right)); z-index: 20;
+    width: min(288px, calc(100vw - 24px)); padding: 14px;
     display: grid; gap: 12px; font-size: 12px;
+    max-height: calc(100vh - 72px);
+    max-height: calc(100dvh - 72px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
     background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
     backdrop-filter: blur(10px);
   }
@@ -68,42 +77,78 @@
   #panel .row { display: grid; gap: 5px; }
   #panel label { display: flex; justify-content: space-between; letter-spacing: 0.03em; opacity: 0.86; }
   #panel output { color: var(--muted); opacity: 1; font-variant-numeric: tabular-nums; }
-  #panel input[type="range"] { width: 100%; margin: 0; accent-color: var(--accent); }
+  #panel input[type="range"] { width: 100%; height: 24px; margin: 0; accent-color: var(--accent); cursor: pointer; }
   #panel select {
-    width: 100%; padding: 5px 8px; border-radius: 7px;
+    width: 100%; min-height: 34px; padding: 5px 8px; border-radius: 7px;
     background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line); color: var(--fg);
   }
-  #panel .actions { display: flex; gap: 8px; }
+  #panel .actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
   #panel .actions button {
-    flex: 1; padding: 7px 8px; cursor: pointer; border-radius: 7px;
-    letter-spacing: 0.04em;
+    display: inline-flex; align-items: center; justify-content: center;
+    min-height: 38px; padding: 0 4px; cursor: pointer; border-radius: 7px;
+    white-space: nowrap; letter-spacing: 0.02em; font-size: 12px;
     background: var(--btn); border: 1px solid var(--line); color: var(--fg);
     transition: background 0.15s ease, border-color 0.15s ease;
   }
-  #panel .actions button:hover { background: var(--btn-hover); border-color: var(--accent); }
+  #panel .actions button:hover, #panel .actions button:active {
+    background: var(--btn-hover); border-color: var(--accent);
+  }
   #panel .keys { margin: 0; font-size: 10px; line-height: 1.8; color: var(--muted); letter-spacing: 0.02em; }
 
+  /* ---------- 启动 / 重试遮罩 ---------- */
+  #start {
+    position: fixed; inset: 0; z-index: 25;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 18px; padding: 24px; text-align: center; background: var(--bg);
+  }
+  #start[hidden] { display: none; }
+  #start-btn {
+    min-height: 52px; padding: 0 30px; font-size: 14px; letter-spacing: 0.12em; cursor: pointer;
+    color: var(--bg); background: var(--fg); border: 1px solid var(--fg); border-radius: 999px;
+    transition: opacity 0.15s ease, transform 0.1s ease;
+  }
+  #start-btn:hover { opacity: 0.86; }
+  #start-btn:active { transform: scale(0.97); }
+  #start-btn:disabled { opacity: 0.5; cursor: default; }
+  #start-msg {
+    margin: 0; max-width: min(360px, 86vw); font-size: 11px; line-height: 1.8;
+    letter-spacing: 0.05em; color: var(--muted); white-space: pre-line;
+  }
+  #start-msg.error { color: var(--danger); }
+
   #keys-hint {
-    position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 10;
+    position: fixed; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 10;
     font-size: 10px; letter-spacing: 0.14em; color: var(--muted);
     pointer-events: none; white-space: nowrap;
   }
   #toast {
-    position: fixed; left: 50%; bottom: 38px; transform: translateX(-50%); z-index: 30;
+    position: fixed; left: 50%; bottom: calc(38px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 30;
     padding: 5px 14px; font-size: 11px; letter-spacing: 0.04em; white-space: nowrap;
     color: var(--fg); background: var(--panel); border: 1px solid var(--line);
     border-radius: 999px; backdrop-filter: blur(8px);
   }
   #toast[hidden] { display: none; }
 
-  /* H 键：隐藏全部界面，只留字符人脸 */
+  /* H 键或“隐藏界面”按钮：隐藏全部界面，只留字符人脸；点画面或按 H 恢复 */
   body.clean #toggle-ui,
   body.clean #panel,
   body.clean #keys-hint,
   body.clean #toast { display: none !important; }
+  body.clean #stage { cursor: pointer; }
 
-  @media (max-width: 600px) {
-    #keys-hint { display: none; }
+  /* ---------- 触屏 / 窄屏适配 ---------- */
+  @media (max-width: 600px), (hover: none), (pointer: coarse) {
+    #keys-hint, #panel .keys { display: none; }
+  }
+  @media (pointer: coarse) {
+    #toggle-ui { min-height: 44px; min-width: 68px; padding: 0 18px; font-size: 12px; }
+    #panel { top: calc(64px + env(safe-area-inset-top)); gap: 14px; font-size: 13px; }
+    #panel .panel-title { font-size: 11px; padding-bottom: 10px; }
+    #panel .row { gap: 6px; }
+    #panel label { font-size: 13px; }
+    #panel input[type="range"] { height: 34px; }
+    #panel select { min-height: 44px; padding: 8px 10px; font-size: 16px; }
+    #panel .actions button { min-height: 44px; font-size: 12px; }
   }
 </style>
 </head>
@@ -111,6 +156,11 @@
 <canvas id="stage"></canvas>
 <video id="cam" autoplay playsinline muted></video>
 <div id="hint" role="status">正在加载模型并请求摄像头权限…</div>
+
+<div id="start" hidden>
+  <button id="start-btn" type="button">开启摄像头</button>
+  <p id="start-msg">点击后允许摄像头权限 · 画面只在本地处理</p>
+</div>
 
 <button id="toggle-ui" type="button" aria-expanded="false" aria-controls="panel">设置</button>
 <aside id="panel" hidden>
@@ -143,6 +193,7 @@
   <div class="actions">
     <button id="snapshot" type="button" title="快捷键 S">保存 PNG</button>
     <button id="pause" type="button" title="快捷键 空格">暂停</button>
+    <button id="hide-ui" type="button" title="隐藏界面（点击画面恢复）">隐藏界面</button>
   </div>
   <p class="keys">H 隐藏界面 · S 保存 PNG · 空格 暂停 · T 切换主题</p>
 </aside>
@@ -201,6 +252,7 @@ const THEMES = {
 const THEME_ORDER = Object.keys(THEMES);
 const STORAGE_KEY = "ascii-face-mvp-settings-v2";
 const MOTION_W = 32, MOTION_H = 24;
+const isTouchDevice = window.matchMedia("(pointer: coarse)").matches || navigator.maxTouchPoints > 0;
 
 // MediaPipe 人脸外轮廓（Face Oval）关键点序号，按轮廓顺序排列
 const FACE_OVAL = [
@@ -230,6 +282,10 @@ const ui = {
   pause: document.getElementById("pause"),
   toast: document.getElementById("toast"),
 };
+const hideUiBtn = document.getElementById("hide-ui");
+const startScreen = document.getElementById("start");
+const startBtn = document.getElementById("start-btn");
+const startMsg = document.getElementById("start-msg");
 
 /* ---------- 离屏画布 ---------- */
 const work = document.createElement("canvas"); // 缩小的采样网格
@@ -303,6 +359,8 @@ let lastDraw = 0;
 let lastStamp = 0;
 let stopped = false;
 let paused = false;
+let looping = false;
+let starting = false;
 let forceProcess = true; // 设置变化 / 窗口尺寸变化后强制重算一帧
 let faceVisible = false;
 let prevMotion = null;
@@ -328,6 +386,17 @@ function showHint(text, isError = false) {
 }
 function hideHint() {
   hint.hidden = true;
+}
+function showStart(buttonLabel, message, isError = false) {
+  hideHint();
+  startBtn.textContent = buttonLabel;
+  startBtn.disabled = false;
+  startMsg.textContent = message;
+  startMsg.classList.toggle("error", isError);
+  startScreen.hidden = false;
+}
+function hideStart() {
+  startScreen.hidden = true;
 }
 function toast(text) {
   ui.toast.textContent = text;
@@ -366,7 +435,7 @@ function setPaused(next) {
   toast(paused ? "已暂停" : "继续预览");
 }
 
-function saveSnapshot() {
+async function saveSnapshot() {
   const out = document.createElement("canvas");
   out.width = canvas.width;
   out.height = canvas.height;
@@ -377,15 +446,33 @@ function saveSnapshot() {
   const now = new Date();
   const pad = (n) => String(n).padStart(2, "0");
   const name = `ascii-face-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.png`;
-  out.toBlob((blob) => {
-    if (!blob) return;
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
-  }, "image/png");
+  const blob = await new Promise((resolve) => out.toBlob(resolve, "image/png"));
+  if (!blob) {
+    toast("保存失败：当前浏览器不支持导出");
+    return;
+  }
+
+  // 移动端优先调系统分享面板（iOS Safari 上 a[download] 往往只是打开图片）
+  if (isTouchDevice) {
+    try {
+      const file = new File([blob], name, { type: "image/png" });
+      if (navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file], title: "ASCII 人脸" });
+        toast("已保存 / 分享");
+        return;
+      }
+    } catch (err) {
+      if (err?.name === "AbortError") return; // 用户取消分享
+    }
+  }
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.rel = "noopener";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
   toast("已保存 PNG：" + name);
 }
 
@@ -418,6 +505,19 @@ bindRange(ui.gamma, ui.gammaOut, "gamma", 2);
 ui.snapshot.addEventListener("click", (e) => { saveSnapshot(); e.currentTarget.blur(); });
 ui.pause.addEventListener("click", (e) => { setPaused(!paused); e.currentTarget.blur(); });
 
+function hideInterface() {
+  document.body.classList.add("clean");
+  panel.hidden = true;
+  toggleBtn.setAttribute("aria-expanded", "false");
+  toggleBtn.textContent = "设置";
+}
+
+hideUiBtn.addEventListener("click", (e) => { hideInterface(); e.currentTarget.blur(); });
+// 隐藏界面后，点一下画面即可恢复
+canvas.addEventListener("click", () => {
+  if (document.body.classList.contains("clean")) document.body.classList.remove("clean");
+});
+
 window.addEventListener("keydown", (e) => {
   const tag = e.target?.tagName;
   if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
@@ -449,6 +549,8 @@ function resize() {
   forceProcess = true;
 }
 window.addEventListener("resize", resize);
+window.addEventListener("orientationchange", resize);
+window.visualViewport?.addEventListener("resize", resize);
 
 /* ---------- 模型与摄像头 ---------- */
 async function createLandmarker() {
@@ -473,6 +575,7 @@ async function openCamera() {
   if (!navigator.mediaDevices?.getUserMedia) {
     throw new Error("当前环境不支持摄像头：请用 Chrome/Edge 通过 http://localhost 打开");
   }
+  stopCamera(); // 重试时先关掉旧流
   stream = await navigator.mediaDevices.getUserMedia({
     audio: false,
     video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
@@ -539,8 +642,14 @@ function faceBox(marks) {
   return { x0: x0 - padX, y0: y0 - padY, x1: x1 + padX, y1: y1 + padY };
 }
 
+// 屏幕越窄/越矮，实际使用的列数越少：保证字号不小于约 8px，同时降低手机渲染负担
+function effectiveCols() {
+  const cap = Math.max(44, Math.floor(Math.min(viewW * 0.178, viewH * 0.134)));
+  return Math.min(settings.cols, cap);
+}
+
 function drawFace(marks, b, pixelAspect) {
-  const cols = settings.cols;
+  const cols = effectiveCols();
   const vw = video.videoWidth;
   const vh = video.videoHeight;
   const sx = b.x0 * vw;
@@ -683,8 +792,11 @@ function drawFace(marks, b, pixelAspect) {
     depthGrid = prevDepth;
   }
 
-  // 7) 字体与输出布局
-  const F = Math.min((viewW * 0.72) / (cols * CHAR_ASPECT), (viewH * 0.8) / rows);
+  // 7) 字体与输出布局（窄屏 / 横屏手机：脸占屏比例更大，字号由 effectiveCols 保证可读）
+  const compact = viewW < 600 || viewH < 460;
+  const fracW = compact ? 0.86 : 0.72;
+  const fracH = compact ? 0.84 : 0.8;
+  const F = Math.min((viewW * fracW) / (cols * CHAR_ASPECT), (viewH * fracH) / rows);
   ctx.font = `${F}px ${FONT_FAMILY}`;
   ctx.textBaseline = "middle";
 
@@ -769,8 +881,11 @@ function loop(ts) {
   } catch (err) {
     console.error(err);
     stopped = true;
+    looping = false;
+    try { landmarker?.close?.(); } catch (closeErr) { /* 忽略 */ }
+    landmarker = null;
     ctx.clearRect(0, 0, viewW, viewH);
-    showHint("人脸识别出错：" + (err?.message || err), true);
+    showStart("重试", "人脸识别出错：" + (err?.message || err), true);
     return;
   }
 
@@ -794,39 +909,63 @@ function loop(ts) {
 }
 
 /* ---------- 启动 ---------- */
-async function start() {
+async function begin() {
+  if (starting) return;
+  starting = true;
+  startBtn.disabled = true;
+  hideStart();
   resize();
   syncControls();
   showHint("正在加载模型并请求摄像头权限…");
 
-  // 摄像头和模型并行准备：授权弹窗可以第一时间出现
+  // 必须在点击事件回调里同步发起 getUserMedia（iOS Safari 等要求用户手势）
   const cameraTask = openCamera().then(() => null, (err) => err);
 
-  try {
-    landmarker = await createLandmarker();
-  } catch (err) {
-    console.error(err);
-    showHint(
-      "人脸模型加载失败：" + (err?.message || err) +
-      "\n请确认通过本地服务器访问，且 vendor/ 与 models/ 目录完整。",
-      true
-    );
-    cameraTask.then(() => stopCamera()); // 模型失败时别让摄像头一直开着
-    return;
+  if (!landmarker) {
+    try {
+      landmarker = await createLandmarker();
+    } catch (err) {
+      console.error(err);
+      showStart(
+        "重试",
+        "人脸模型加载失败：" + (err?.message || err) + "\n请确认网络 / 本地资源正常后重试。",
+        true
+      );
+      cameraTask.then((cameraErr) => { if (!cameraErr) stopCamera(); }); // 模型失败时别让摄像头一直开着
+      starting = false;
+      return;
+    }
   }
 
   const cameraErr = await cameraTask;
   if (cameraErr) {
     console.error(cameraErr);
-    showHint(cameraErrorText(cameraErr), true);
+    showStart("重试", cameraErrorText(cameraErr), true);
+    starting = false;
     return;
   }
 
+  paused = false;
+  stopped = false;
+  syncControls();
   showHint("未检测到人脸，请正对摄像头");
-  requestAnimationFrame(loop);
+  if (!looping) {
+    looping = true;
+    lastDraw = 0;
+    requestAnimationFrame(loop);
+  }
+  starting = false;
 }
 
-start();
+// 触屏设备先展示“开启摄像头”按钮（用户手势触发，兼容 iOS Safari），桌面端保持自动启动
+startBtn.addEventListener("click", () => begin());
+syncControls();
+resize();
+if (isTouchDevice) {
+  showStart("开启摄像头", "点击后允许摄像头权限 · 画面只在本地处理", false);
+} else {
+  begin();
+}
 </script>
 </body>
 </html>
